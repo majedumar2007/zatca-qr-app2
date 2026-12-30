@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>قارئ باركود الفاتورة الإلكترونية وتعبئة البيانات (زاتكا / فاتورة)</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <style>
+    :root {
+      --brand: #0f5c4d;
+      --brand-dark: #0a4136;
+      --accent: #d97706;
+    }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, "Noto Kufi Arabic", sans-serif;
+      background-color: #f3f6f5;
+      color: #162420;
+    }
+    .brand-bg { background: linear-gradient(135deg, var(--brand-dark) 0%, var(--brand) 100%); }
+    .ltr-val { direction: ltr; unicode-bidi: isolate; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 50;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    .toast.hidden-toast { opacity: 0; pointer-events: none; transform: translate(-50%, 12px); }
+    video { width: 100%; max-height: 300px; object-fit: cover; border-radius: 0.75rem; background: #0f172a; }
+    .scan-frame {
+      position: relative;
+    }
+    .scan-guide {
+      position: absolute;
+      inset: 16% 18%;
+      border: 2px solid #34d399;
+      border-radius: 0.75rem;
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.25);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen pb-10">
+
+  <header class="brand-bg text-white shadow-md">
+    <div class="max-w-3xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
+      <div>
+        <h1 class="text-lg sm:text-xl font-bold">قارئ باركود الفاتورة وتجهيز البيانات</h1>
+        <p class="text-xs sm:text-sm text-emerald-100 mt-0.5">يستخرج بيانات QR (TLV المرحلة 1 و2) ويعبّي نموذج الفاتورة جاهزاً للرفع</p>
+      </div>
+      <span id="phaseBadge" class="hidden sm:inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-amber-200 border border-white/20">
+        جاهز للمسح
+      </span>
+    </div>
+  </header>
+
+  <main class="max-w-3xl mx-auto px-3 sm:px-4 mt-4 space-y-4">
+
+    <!-- Step 1: Scan / Upload / Paste -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
+      <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
+        <h2 class="text-base font-bold text-emerald-900">1) قراءة الباركود أو رمز QR</h2>
+        <div class="flex gap-1.5 flex-wrap">
+          <button id="btnSampleP1" type="button" class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition">
+            تجربة مثال (المرحلة 1)
+          </button>
+          <button id="btnSampleP2" type="button" class="text-xs px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-medium transition border border-emerald-200">
+            تجربة مثال (المرحلة 2)
+          </button>
+        </div>
+      </div>
+
+      <!-- Mode tabs -->
+      <div class="grid grid-cols-3 gap-2 mb-4 bg-slate-100 p-1 rounded-xl">
+        <button id="tabCamera" type="button" class="py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-emerald-900 shadow-sm transition">
+          كاميرا الجوال
+        </button>
+        <button id="tabImage" type="button" class="py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-emerald-900 transition">
+          رفع صورة
+        </button>
+        <button id="tabPaste" type="button" class="py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-emerald-900 transition">
+          لصق النص
+        </button>
+      </div>
+
+      <!-- Camera panel -->
+      <div id="panelCamera" class="space-y-3">
+        <div id="cameraContainer" class="hidden scan-frame overflow-hidden rounded-xl">
+          <video id="cameraVideo" playsinline muted></video>
+          <div class="scan-guide"></div>
+        </div>
+        <div class="flex gap-2">
+          <button id="btnStartCamera" type="button" class="flex-1 py-3 rounded-xl font-bold text-sm text-white bg-emerald-800 hover:bg-emerald-900 transition shadow-sm">
+            تشغيل الكاميرا ومسح الباركود
+          </button>
+          <button id="btnStopCamera" type="button" class="hidden px-4 py-3 rounded-xl font-semibold text-sm bg-rose-100 text-rose-800 hover:bg-rose-200 transition">
+            إيقاف
+          </button>
+        </div>
+        <p id="cameraStatus" class="text-xs text-slate-500 text-center">إذا لم تفتح الكاميرا داخل المتصفح، استخدم تبويب <strong>«رفع صورة»</strong> لالتقاط صورة الفاتورة أو اختيارها من المعرض.</p>
+      </div>
+
+      <!-- Image upload panel -->
+      <div id="panelImage" class="hidden space-y-3">
+        <label for="qrFileInput" class="block border-2 border-dashed border-emerald-300 bg-emerald-50/60 hover:bg-emerald-50 rounded-2xl p-6 text-center cursor-pointer transition">
+          <div class="text-emerald-900 font-bold text-sm sm:text-base">اضغط لاختيار صورة الباركود أو تصويرها بالكاميرا</div>
+          <div class="text-xs text-slate-500 mt-1">يدعم صور PNG / JPG / WebP — تُقرأ محلياً على جهازك دون رفعها لأي خادم</div>
+          <input id="qrFileInput" type="file" accept="image/*" capture="environment" class="hidden" />
+        </label>
+        <div id="imagePreviewWrap" class="hidden flex items-center gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+          <img id="imagePreview" alt="معاينة الصورة" class="w-16 h-16 object-cover rounded-lg border border-slate-300" />
+          <div id="imageScanMsg" class="text-xs sm:text-sm text-slate-700 font-medium"></div>
+        </div>
+      </div>
+
+      <!-- Paste text panel -->
+      <div id="panelPaste" class="hidden space-y-3">
+        <textarea id="rawQrInput" rows="3" placeholder="الصق نص الباركود المستخرج (Base64 TLV) أو رابط الفاتورة هنا..." class="w-full p-3 text-xs sm:text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600 ltr-val"></textarea>
+        <button id="btnDecodeText" type="button" class="w-full py-2.5 rounded-xl font-bold text-sm text-white bg-emerald-800 hover:bg-emerald-900 transition">
+          فك تشفير النص وتعبئة البيانات
+        </button>
+      </div>
+
+      <canvas id="decodeCanvas" class="hidden"></canvas>
+    </section>
+
+    <!-- Non-TLV alert (for generic barcode / URLs) -->
+    <section id="rawFallbackBox" class="hidden bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-bold text-amber-900">تمت قراءة محتوى الباركود (ليس بصيغة TLV الضريبية)</span>
+        <button id="btnCopyRaw" type="button" class="text-xs px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700">نسخ النص</button>
+      </div>
+      <div id="rawFallbackText" class="text-xs bg-white p-2.5 rounded-lg border border-amber-200 break-all ltr-val"></div>
+    </section>
+
+    <!-- Step 2: Extracted TLV + Editable Required Fields -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 space-y-4">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <h2 class="text-base font-bold text-emerald-900">2) بيانات الفاتورة (تُعبّأ تلقائياً وقابلة للتعديل)</h2>
+        <span id="tlvStatus" class="text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-medium">بانتظار قراءة الباركود</span>
+      </div>
+
+      <!-- Missing/Required Manual Fields -->
+      <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 space-y-3">
+        <div class="text-xs font-bold text-emerald-900">بيانات الرفع المطلوبة (لا توجد عادةً داخل رمز QR وتحتاج إكمالها):</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1" for="fSerial">الرقم التسلسلي للفاتورة *</label>
+            <input id="fSerial" type="text" placeholder="مثال: INV-2026-0001" class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 ltr-val" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1" for="fUuid">التعريف الفريد للفاتورة (UUID) *</label>
+            <div class="flex gap-1.5">
+              <input id="fUuid" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" class="flex-1 min-w-0 px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 ltr-val" />
+              <button id="btnGenUuid" type="button" class="px-2.5 py-2 text-xs rounded-lg bg-emerald-800 text-white hover:bg-emerald-900 whitespace-nowrap font-semibold">توليد</button>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1" for="fDocType">نوع الفاتورة / المستند</label>
+            <select id="fDocType" class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600">
+              <option value="B2C-388">فاتورة ضريبية مبسطة (B2C - 388)</option>
+              <option value="B2B-388">فاتورة ضريبية قياسية (B2B - 388)</option>
+              <option value="CN-381">إشعار دائن (381)</option>
+              <option value="DN-383">إشعار مدين (383)</option>
+            </select>
+          </div>
+          <div id="refWrap" class="hidden">
+            <label class="block text-xs font-semibold text-slate-700 mb-1" for="fRefId">رقم الفاتورة المرجعية</label>
+            <input id="fRefId" type="text" placeholder="رقم الفاتورة الأصلية" class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 ltr-val" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1" for="fBuyerName">اسم المشتري (اختياري / إلزامي لـ B2B)</label>
+            <input id="fBuyerName" type="text" placeholder="اسم العميل أو المنشأة" class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1" for="fBuyerVat">الرقم الضريبي للمشتري (اختياري)</label>
+            <input id="fBuyerVat" type="text" inputmode="numeric" maxlength="15" placeholder="3xxxxxxxxxxxxx3" class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 ltr-val" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Extracted from QR -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1" for="fSeller">اسم البائع / المنشأة (Tag 1)</label>
+          <input id="fSeller" type="text" placeholder="يُستخرج تلقائياً من الباركود" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+        </div>
+        <div>
+          <label class="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1" for="fVatNum">
+            <span>الرقم الضريبي للبائع (Tag 2)</span>
+            <span id="vatCheckBadge" class="text-[11px] font-normal"></span>
+          </label>
+          <input id="fVatNum" type="text" inputmode="numeric" maxlength="15" placeholder="300000000000003" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 ltr-val" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1" for="fTimestamp">تاريخ ووقت الإصدار (Tag 3)</label>
+          <input id="fTimestamp" type="text" placeholder="YYYY-MM-DDTHH:MM:SSZ" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 ltr-val" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1" for="fTotal">الإجمالي شامل الضريبة — ريال (Tag 4)</label>
+          <input id="fTotal" type="number" step="0.01" placeholder="0.00" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 ltr-val" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1" for="fVatAmt">مبلغ ضريبة القيمة المضافة — ريال (Tag 5)</label>
+          <input id="fVatAmt" type="number" step="0.01" placeholder="0.00" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 ltr-val" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1" for="fNet">الصافي قبل الضريبة (محسوب تلقائياً)</label>
+          <input id="fNet" type="text" readonly class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-700 font-semibold ltr-val" value="0.00" />
+        </div>
+      </div>
+
+      <!-- Phase 2 Crypto Tags (Collapsible) -->
+      <details id="cryptoDetails" class="bg-slate-50 rounded-xl border border-slate-200 p-3">
+        <summary class="text-xs sm:text-sm font-bold text-slate-700 cursor-pointer flex items-center justify-between">
+          <span>حقول التشفير للمرحلة الثانية (Tags 6–9)</span>
+          <span id="cryptoCountBadge" class="text-xs px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">0 حقول</span>
+        </summary>
+        <div class="grid grid-cols-1 gap-2.5 mt-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-0.5" for="fHash">تجزئة الفاتورة (Tag 6 - Invoice Hash)</label>
+            <input id="fHash" type="text" readonly class="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg ltr-val" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-0.5" for="fSig">التوقيع الرقمي (Tag 7 - ECDSA Signature)</label>
+            <input id="fSig" type="text" readonly class="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg ltr-val" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-0.5" for="fPubKey">المفتاح العام (Tag 8 - Public Key Base64)</label>
+            <input id="fPubKey" type="text" readonly class="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg ltr-val" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-0.5" for="fCaSig">توقيع شهادة الهيئة (Tag 9 - CA Signature Base64)</label>
+            <input id="fCaSig" type="text" readonly class="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg ltr-val" />
+          </div>
+        </div>
+      </details>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 mb-1" for="fNotes">ملاحظات إضافية</label>
+        <input id="fNotes" type="text" placeholder="مثال: رقم المشروع أو سبب الإشعار" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+        <button id="btnSaveRecord" type="button" class="py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm text-white bg-emerald-800 hover:bg-emerald-900 transition">
+          حفظ في السجل
+        </button>
+        <button id="btnCopySummary" type="button" class="py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm bg-slate-800 text-white hover:bg-slate-900 transition">
+          نسخ البيانات
+        </button>
+        <button id="btnDownloadJson" type="button" class="py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm bg-amber-600 text-white hover:bg-amber-700 transition">
+          تصدير JSON
+        </button>
+        <button id="btnDownloadCsv" type="button" class="py-2.5 px-3 rounded-xl font-bold text-xs sm:text-sm bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 transition">
+          تصدير Excel/CSV
+        </button>
+      </div>
+      <button id="btnClearForm" type="button" class="w-full py-2 text-xs text-slate-500 hover:text-rose-700 transition">
+        مسح الحقول والبدء بفاتورة جديدة
+      </button>
+    </section>
+
+    <!-- Step 3: Local Saved History -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-base font-bold text-emerald-900">3) سجل الفواتير المجهزة (<span id="recordCount">0</span>)</h2>
+        <button id="btnExportAllCsv" type="button" class="text-xs px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 font-semibold hover:bg-emerald-100 transition">
+          تصدير كل السجل (CSV)
+        </button>
+      </div>
+      <div id="recordsEmpty" class="text-center text-xs sm:text-sm text-slate-400 py-5 border border-dashed border-slate-200 rounded-xl">
+        لا توجد فواتير محفوظة بعد. امسح باركود أو جرّب أحد الأمثلة أعلاه ثم اضغط «حفظ في السجل».
+      </div>
+      <div id="recordsList" class="space-y-2"></div>
+    </section>
+
+  </main>
+
+  <div id="toast" class="toast hidden-toast bg-slate-900 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-full shadow-lg"></div>
+
+<script>
+  const STORAGE_KEY = "zatca_qr_records_v1";
+  let records = [];
+  let mediaStream = null;
+  let scanTimer = null;
+  let lastRawQr = "";
+
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.remove("hidden-toast");
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.add("hidden-toast"), 2600);
+  }
+
+  function loadRecords() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) records = parsed;
+      }
+    } catch (_) {
+      records = [];
+    }
+    renderRecords();
+  }
+
+  function persistRecords() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    } catch (_) {}
+  }
+
+  function bytesToBase64(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function base64ToBytes(b64) {
+    const clean = b64.trim().replace(/\s+/g, "");
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  function encodeTlvSample(entries) {
+    const enc = new TextEncoder();
+    const parts = [];
+    for (const [tag, val] of entries) {
+      const vBytes = typeof val === "string" ? enc.encode(val) : val;
+      parts.push(tag, vBytes.length, ...vBytes);
+    }
+    return bytesToBase64(new Uint8Array(parts));
+  }
+
+  function decodeTlvBase64(str) {
+    const bytes = base64ToBytes(str);
+    if (bytes.length < 3) return null;
+    const dec = new TextDecoder("utf-8", { fatal: false });
+    const out = {};
+    let i = 0;
+    while (i + 2 <= bytes.length) {
+      const tag = bytes[i];
+      const len = bytes[i + 1];
+      if (tag < 1 || tag > 20 || i + 2 + len > bytes.length) return null;
+      const val = bytes.slice(i + 2, i + 2 + len);
+      if (tag <= 7) {
+        out[tag] = dec.decode(val);
+      } else {
+        out[tag] = bytesToBase64(val);
+      }
+      i += 2 + len;
+    }
+    return (out[1] && out[2]) ? out : null;
+  }
+
+  function generateUuid() {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) {
+      return crypto.randomUUID();
+    }
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+      const r = Math.random() * 16 | 0;
+      const v = c === "x" ? r : (r & 0x3 | 0x8);
+      return v.toString(16);
+    });
+  }
+
+  function updateDerivedFields() {
+    const total = parseFloat($("fTotal").value);
+    const vat = parseFloat($("fVatAmt").value);
+    if (!Number.isNaN(total) && !Number.isNaN(vat)) {
+      $("fNet").value = Math.max(0, total - vat).toFixed(2);
+    } else {
+      $("fNet").value = "0.00";
+    }
+    const vatNum = $("fVatNum").value.trim();
+    const badge = $("vatCheckBadge");
+    if (!vatNum) {
+      badge.textContent = "";
+      badge.className = "text-[11px] font-normal";
+    } else if (/^3\d{13}3$/.test(vatNum)) {
+      badge.textContent = "مطابق لصيغة الهيئة ✓";
+      badge.className = "text-[11px] font-semibold text-emerald-700";
+    } else {
+      badge.textContent = "يجب 15 رقماً يبدأ وينتهي بـ 3";
+      badge.className = "text-[11px] font-semibold text-rose-600";
+    }
+  }
+
+  function applyDecodedPayload(rawText) {
+    lastRawQr = rawText.trim();
+    $("rawQrInput").value = lastRawQr;
+    $("rawFallbackBox").classList.add("hidden");
+
+    let parsed = null;
+    try {
+      parsed = decodeTlvBase64(lastRawQr);
+    } catch (_) {
+      parsed = null;
+    }
+
+    if (!parsed) {
+      $("rawFallbackBox").classList.remove("hidden");
+      $("rawFallbackText").textContent = lastRawQr;
+      $("tlvStatus").textContent = "محتوى نصي عام (غير TLV)";
+      $("tlvStatus").className = "text-xs px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-semibold";
+      showToast("تمت قراءة الباركود كنص عام");
+      return;
+    }
+
+    $("fSeller").value = parsed[1] || "";
+    $("fVatNum").value = parsed[2] || "";
+    $("fTimestamp").value = parsed[3] || "";
+    $("fTotal").value = parsed[4] || "";
+    $("fVatAmt").value = parsed[5] || "";
+    $("fHash").value = parsed[6] || "";
+    $("fSig").value = parsed[7] || "";
+    $("fPubKey").value = parsed[8] || "";
+    $("fCaSig").value = parsed[9] || "";
+
+    const cryptoCount = [parsed[6], parsed[7], parsed[8], parsed[9]].filter(Boolean).length;
+    $("cryptoCountBadge").textContent = cryptoCount + " حقول";
+    if (cryptoCount > 0) {
+      $("cryptoDetails").open = true;
+      $("tlvStatus").textContent = "فاتورة مرحلة ثانية (9/8 وسوم)";
+      $("tlvStatus").className = "text-xs px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-semibold";
+      $("phaseBadge").textContent = "المرحلة الثانية ✓";
+    } else {
+      $("tlvStatus").textContent = "فاتورة مرحلة أولى (5 وسوم)";
+      $("tlvStatus").className = "text-xs px-2.5 py-1 rounded-full bg-sky-100 text-sky-800 font-semibold";
+      $("phaseBadge").textContent = "المرحلة الأولى ✓";
+    }
+
+    if (!$("fUuid").value.trim()) $("fUuid").value = generateUuid();
+    updateDerivedFields();
+    showToast("تم استخراج بيانات الفاتورة وتعبئة الحقول تلقائياً ✓");
+  }
+
+  function switchTab(mode) {
+    const map = {
+      camera: ["tabCamera", "panelCamera"],
+      image: ["tabImage", "panelImage"],
+      paste: ["tabPaste", "panelPaste"],
+    };
+    Object.entries(map).forEach(([k, [tabId, panelId]]) => {
+      const active = k === mode;
+      $(tabId).className = active
+        ? "py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-emerald-900 shadow-sm transition"
+        : "py-2 px-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-emerald-900 transition";
+      $(panelId).classList.toggle("hidden", !active);
+    });
+    if (mode !== "camera") stopCamera();
+  }
+
+  function stopCamera() {
+    if (scanTimer) {
+      cancelAnimationFrame(scanTimer);
+      scanTimer = null;
+    }
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((t) => t.stop());
+      mediaStream = null;
+    }
+    $("cameraContainer").classList.add("hidden");
+    $("btnStopCamera").classList.add("hidden");
+    $("btnStartCamera").classList.remove("hidden");
+  }
+
+  async function startCamera() {
+    stopCamera();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $("cameraStatus").textContent = "الكاميرا غير مدعومة في هذا العرض — انتقل إلى تبويب «رفع صورة» لتصوير الفاتورة أو اختيارها.";
+      showToast("استخدم «رفع صورة» لتصوير الباركود");
+      return;
+    }
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      const video = $("cameraVideo");
+      video.srcObject = mediaStream;
+      await video.play();
+      $("cameraContainer").classList.remove("hidden");
+      $("btnStopCamera").classList.remove("hidden");
+      $("btnStartCamera").classList.add("hidden");
+      $("cameraStatus").textContent = "وجّه الكاميرا نحو باركود الفاتورة...";
+      tickScan();
+    } catch (err) {
+      $("cameraStatus").textContent = "تعذر فتح الكاميرا (تحقق من الإذن). يمكنك استخدام تبويب «رفع صورة» مباشرة.";
+      showToast("تعذر الوصول للكاميرا");
+    }
+  }
+
+  function tickScan() {
+    const video = $("cameraVideo");
+    const canvas = $("decodeCanvas");
+    if (!mediaStream) return;
+    if (video.readyState === video.HAVE_ENOUGH_DATA) {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      if (typeof jsQR === "function") {
+        const code = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: "attemptBoth" });
+        if (code && code.data) {
+          stopCamera();
+          applyDecodedPayload(code.data);
+          return;
+        }
+      }
+    }
+    scanTimer = requestAnimationFrame(tickScan);
+  }
+
+  async function decodeImageFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = async () => {
+        $("imagePreview").src = reader.result;
+        $("imagePreviewWrap").classList.remove("hidden");
+        const canvas = $("decodeCanvas");
+        const maxSide = 1400;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        let foundText = null;
+        if ("BarcodeDetector" in window) {
+          try {
+            const det = new BarcodeDetector({ formats: ["qr_code", "code_128", "ean_13"] });
+            const res = await det.detect(canvas);
+            if (res && res.length && res[0].rawValue) foundText = res[0].rawValue;
+          } catch (_) {}
+        }
+        if (!foundText && typeof jsQR === "function") {
+          const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = jsQR(data.data, data.width, data.height, { inversionAttempts: "attemptBoth" });
+          if (code && code.data) foundText = code.data;
+        }
+
+        if (foundText) {
+          $("imageScanMsg").textContent = "تمت قراءة الباركود بنجاح ✓";
+          $("imageScanMsg").className = "text-xs sm:text-sm text-emerald-700 font-bold";
+          applyDecodedPayload(foundText);
+        } else {
+          $("imageScanMsg").textContent = "لم يتم العثور على رمز QR واضح في الصورة. قرّب الكاميرا وحاول بصورة أوضح.";
+          $("imageScanMsg").className = "text-xs sm:text-sm text-rose-600 font-semibold";
+          showToast("لم يُعثر على باركود واضح");
+        }
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function getCurrentRecord() {
+    return {
+      invoice_serial_number: $("fSerial").value.trim(),
+      invoice_uuid: $("fUuid").value.trim() || generateUuid(),
+      document_type: $("fDocType").value,
+      billing_reference_id: $("fRefId").value.trim(),
+      seller_name: $("fSeller").value.trim(),
+      seller_vat_number: $("fVatNum").value.trim(),
+      issue_timestamp: $("fTimestamp").value.trim(),
+      net_before_vat: $("fNet").value,
+      vat_amount: $("fVatAmt").value,
+      total_with_vat: $("fTotal").value,
+      buyer_name: $("fBuyerName").value.trim(),
+      buyer_vat_number: $("fBuyerVat").value.trim(),
+      invoice_hash: $("fHash").value.trim(),
+      ecdsa_signature: $("fSig").value.trim(),
+      public_key_b64: $("fPubKey").value.trim(),
+      ca_signature_b64: $("fCaSig").value.trim(),
+      notes: $("fNotes").value.trim(),
+      raw_qr_tlv: lastRawQr,
+      saved_at: new Date().toISOString(),
+    };
+  }
+
+  function copyTextSafe(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast("تم النسخ بنجاح ✓")).catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); showToast("تم النسخ بنجاح ✓"); } catch (_) {}
+    document.body.removeChild(ta);
+  }
+
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function toCsvRow(arr) {
+    return arr.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",");
+  }
+
+  function buildCsv(items) {
+    const headers = [
+      "الرقم التسلسلي", "UUID", "نوع المستند", "الفاتورة المرجعية",
+      "اسم البائع", "الرقم الضريبي للبائع", "التاريخ والوقت",
+      "الصافي قبل الضريبة", "الضريبة", "الإجمالي شامل الضريبة",
+      "اسم المشتري", "الرقم الضريبي للمشتري", "Hash", "ملاحظات"
+    ];
+    const rows = [toCsvRow(headers)];
+    for (const r of items) {
+      rows.push(toCsvRow([
+        r.invoice_serial_number, r.invoice_uuid, r.document_type, r.billing_reference_id,
+        r.seller_name, r.seller_vat_number, r.issue_timestamp,
+        r.net_before_vat, r.vat_amount, r.total_with_vat,
+        r.buyer_name, r.buyer_vat_number, r.invoice_hash, r.notes
+      ]));
+    }
+    return "\uFEFF" + rows.join("\r\n");
+  }
+
+  function renderRecords() {
+    $("recordCount").textContent = String(records.length);
+    $("recordsEmpty").classList.toggle("hidden", records.length > 0);
+    const list = $("recordsList");
+    list.innerHTML = "";
+    records.forEach((rec, idx) => {
+      const card = document.createElement("div");
+      card.className = "border border-slate-200 rounded-xl p-3 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2";
+      const info = document.createElement("div");
+      info.className = "text-xs sm:text-sm";
+      info.innerHTML = `<div class="font-bold text-slate-900">${rec.seller_name || "بدون اسم"} — <span class="text-emerald-800">${rec.total_with_vat || "0.00"} ريال</span></div>
+        <div class="text-xs text-slate-500 mt-0.5 ltr-val text-right">${rec.invoice_serial_number || "—"} | ${rec.invoice_uuid.slice(0, 8)}... | ${rec.issue_timestamp || ""}</div>`;
+      const actions = document.createElement("div");
+      actions.className = "flex gap-1.5";
+      const loadBtn = document.createElement("button");
+      loadBtn.type = "button";
+      loadBtn.className = "text-xs px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold hover:bg-slate-100";
+      loadBtn.textContent = "تعديل";
+      loadBtn.addEventListener("click", () => {
+        $("fSerial").value = rec.invoice_serial_number || "";
+        $("fUuid").value = rec.invoice_uuid || "";
+        $("fDocType").value = rec.document_type || "B2C-388";
+        $("fRefId").value = rec.billing_reference_id || "";
+        $("fSeller").value = rec.seller_name || "";
+        $("fVatNum").value = rec.seller_vat_number || "";
+        $("fTimestamp").value = rec.issue_timestamp || "";
+        $("fTotal").value = rec.total_with_vat || "";
+        $("fVatAmt").value = rec.vat_amount || "";
+        $("fBuyerName").value = rec.buyer_name || "";
+        $("fBuyerVat").value = rec.buyer_vat_number || "";
+        $("fHash").value = rec.invoice_hash || "";
+        $("fSig").value = rec.ecdsa_signature || "";
+        $("fPubKey").value = rec.public_key_b64 || "";
+        $("fCaSig").value = rec.ca_signature_b64 || "";
+        $("fNotes").value = rec.notes || "";
+        lastRawQr = rec.raw_qr_tlv || "";
+        $("refWrap").classList.toggle("hidden", !($("fDocType").value.startsWith("CN") || $("fDocType").value.startsWith("DN")));
+        updateDerivedFields();
+        showToast("تم تحميل الفاتورة للتعديل");
+      });
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "text-xs px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-semibold hover:bg-rose-100";
+      delBtn.textContent = "حذف";
+      delBtn.addEventListener("click", () => {
+        records.splice(idx, 1);
+        persistRecords();
+        renderRecords();
+        showToast("تم حذف المسودة من السجل");
+      });
+      actions.append(loadBtn, delBtn);
+      card.append(info, actions);
+      list.appendChild(card);
+    });
+  }
+
+  // Events
+  $("tabCamera").addEventListener("click", () => switchTab("camera"));
+  $("tabImage").addEventListener("click", () => switchTab("image"));
+  $("tabPaste").addEventListener("click", () => switchTab("paste"));
+  $("btnStartCamera").addEventListener("click", startCamera);
+  $("btnStopCamera").addEventListener("click", stopCamera);
+  $("qrFileInput").addEventListener("change", (e) => decodeImageFile(e.target.files[0]));
+  $("btnDecodeText").addEventListener("click", () => {
+    const val = $("rawQrInput").value.trim();
+    if (!val) { showToast("الصق نص الباركود أولاً"); return; }
+    applyDecodedPayload(val);
+  });
+  $("btnCopyRaw").addEventListener("click", () => copyTextSafe($("rawFallbackText").textContent));
+  $("btnGenUuid").addEventListener("click", () => {
+    $("fUuid").value = generateUuid();
+    showToast("تم توليد UUID جديد");
+  });
+  $("fDocType").addEventListener("change", () => {
+    const v = $("fDocType").value;
+    $("refWrap").classList.toggle("hidden", !(v.startsWith("CN") || v.startsWith("DN")));
+  });
+  $("fTotal").addEventListener("input", updateDerivedFields);
+  $("fVatAmt").addEventListener("input", updateDerivedFields);
+  $("fVatNum").addEventListener("input", updateDerivedFields);
+
+  $("btnSampleP1").addEventListener("click", () => {
+    const sample = encodeTlvSample([
+      [1, "مؤسسة مثال للتجارة"],
+      [2, "300000000000003"],
+      [3, "2026-12-30T12:30:00Z"],
+      [4, "115.00"],
+      [5, "15.00"],
+    ]);
+    applyDecodedPayload(sample);
+  });
+
+  $("btnSampleP2").addEventListener("click", () => {
+    const sample = encodeTlvSample([
+      [1, "شركة نموذجية للمقاولات"],
+      [2, "311111111111113"],
+      [3, "2026-12-30T12:35:00Z"],
+      [4, "1725.00"],
+      [5, "225.00"],
+      [6, "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ=="],
+      [7, "MEQCIDdemoSignatureSample=="],
+      [8, new Uint8Array([48, 42, 48, 5, 6, 3, 43, 101, 112])],
+      [9, new Uint8Array([1, 2, 3, 4, 5, 6])],
+    ]);
+    applyDecodedPayload(sample);
+  });
+
+  $("btnSaveRecord").addEventListener("click", () => {
+    const rec = getCurrentRecord();
+    if (!rec.invoice_serial_number) {
+      showToast("أدخل الرقم التسلسلي للفاتورة قبل الحفظ");
+      $("fSerial").focus();
+      return;
+    }
+    $("fUuid").value = rec.invoice_uuid;
+    records.unshift(rec);
+    persistRecords();
+    renderRecords();
+    showToast("تم حفظ الفاتورة في السجل ✓");
+  });
+
+  $("btnCopySummary").addEventListener("click", () => {
+    const r = getCurrentRecord();
+    const lines = [
+      `الرقم التسلسلي للفاتورة: ${r.invoice_serial_number || "—"}`,
+      `التعريف الفريد (UUID): ${r.invoice_uuid}`,
+      `نوع المستند: ${r.document_type}`,
+      `اسم البائع: ${r.seller_name || "—"}`,
+      `الرقم الضريبي للبائع: ${r.seller_vat_number || "—"}`,
+      `تاريخ ووقت الإصدار: ${r.issue_timestamp || "—"}`,
+      `الصافي قبل الضريبة: ${r.net_before_vat} ريال`,
+      `ضريبة القيمة المضافة: ${r.vat_amount || "0.00"} ريال`,
+      `الإجمالي شامل الضريبة: ${r.total_with_vat || "0.00"} ريال`,
+    ];
+    if (r.buyer_name) lines.push(`اسم المشتري: ${r.buyer_name}`);
+    if (r.buyer_vat_number) lines.push(`الرقم الضريبي للمشتري: ${r.buyer_vat_number}`);
+    if (r.invoice_hash) lines.push(`Invoice Hash: ${r.invoice_hash}`);
+    if (r.notes) lines.push(`ملاحظات: ${r.notes}`);
+    copyTextSafe(lines.join("\n"));
+  });
+
+  $("btnDownloadJson").addEventListener("click", () => {
+    const r = getCurrentRecord();
+    const name = (r.invoice_serial_number || "invoice").replace(/[^\w\-]/g, "_");
+    downloadFile(`${name}.json`, JSON.stringify(r, null, 2), "application/json;charset=utf-8");
+    showToast("تم تنزيل ملف JSON");
+  });
+
+  $("btnDownloadCsv").addEventListener("click", () => {
+    const r = getCurrentRecord();
+    const name = (r.invoice_serial_number || "invoice").replace(/[^\w\-]/g, "_");
+    downloadFile(`${name}.csv`, buildCsv([r]), "text/csv;charset=utf-8");
+    showToast("تم تنزيل ملف CSV");
+  });
+
+  $("btnExportAllCsv").addEventListener("click", () => {
+    if (!records.length) { showToast("لا توجد فواتير محفوظة للتصدير"); return; }
+    downloadFile("zatca_scanned_invoices.csv", buildCsv(records), "text/csv;charset=utf-8");
+    showToast("تم تصدير كل السجل كملف CSV");
+  });
+
+  $("btnClearForm").addEventListener("click", () => {
+    ["fSerial", "fUuid", "fRefId", "fSeller", "fVatNum", "fTimestamp", "fTotal", "fVatAmt", "fBuyerName", "fBuyerVat", "fHash", "fSig", "fPubKey", "fCaSig", "fNotes", "rawQrInput"].forEach((id) => {
+      $(id).value = "";
+    });
+    lastRawQr = "";
+    $("cryptoCountBadge").textContent = "0 حقول";
+    $("tlvStatus").textContent = "بانتظار قراءة الباركود";
+    $("tlvStatus").className = "text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-medium";
+    $("rawFallbackBox").classList.add("hidden");
+    updateDerivedFields();
+    showToast("تم مسح الحقول");
+  });
+
+  loadRecords();
+  updateDerivedFields();
+</script>
+</body>
+</html>
